@@ -115,8 +115,27 @@ function localSun({ latitude, longitude }, { hour, date }, output) {
 export function createEffects(renderer, scene, camera, onIssue) {
   const sky = new Sky();
   const atmosphere = sky.material.uniforms;
+  const skyTint = new THREE.Color();
+  atmosphere.editorSkyTint = { value: skyTint };
+  atmosphere.editorDaylight = { value: 1 };
+  // Match the sky's radiance to the scene-linear render target before OutputPass.
+  // The same material supplies the filtered environment map.
+  sky.material.fragmentShader = /* glsl */ `
+    uniform vec3 editorSkyTint;
+    uniform float editorDaylight;
+    ${sky.material.fragmentShader.replace('gl_FragColor = vec4( texColor, 1.0 );', /* glsl */ `
+      vec3 skyRadiance = min(texColor * 0.075, vec3(12.0)) * mix(vec3(1.0), editorSkyTint, 0.22);
+      vec3 nightSky = mix(vec3(0.008, 0.014, 0.032), vec3(0.003, 0.006, 0.017), max(0.0, direction.y));
+      gl_FragColor = vec4(mix(nightSky, skyRadiance, editorDaylight), 1.0);
+    `)}
+  `;
   sky.scale.setScalar(10000);
   sky.frustumCulled = false;
+  sky.onBeforeRender = (_renderer, _scene, view) => {
+    // Centre the backdrop on the active view, including a water capture camera.
+    sky.position.setFromMatrixPosition(view.matrixWorld);
+    sky.updateMatrixWorld();
+  };
   atmosphere.cloudCoverage.value = 0;
   scene.add(sky);
   const sun = new THREE.DirectionalLight(0xffffff, 2);
@@ -197,6 +216,8 @@ export function createEffects(renderer, scene, camera, onIssue) {
     const daylight = THREE.MathUtils.smoothstep(sunVector.y, -.16, .085);
     const daylightDirect = THREE.MathUtils.smoothstep(sunVector.y, -.028, .14);
     tint.set(skyConfig.color);
+    skyTint.copy(tint);
+    atmosphere.editorDaylight.value = daylight;
     atmosphere.sunPosition.value.copy(sunVector).multiplyScalar(1000);
     atmosphere.turbidity.value = skyConfig.turbidity;
     atmosphere.rayleigh.value = skyConfig.rayleigh;
